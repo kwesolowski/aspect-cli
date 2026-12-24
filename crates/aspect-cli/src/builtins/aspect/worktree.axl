@@ -1817,7 +1817,7 @@ def _hosted_lease(std, path: str, here: str, me: dict, holder: dict) -> bool:
 # adopter's session (`_same_session`), and not the bridge's.
 _ADOPTED_KEYS = ["harness_id", "parent_id"]
 
-# Tries at the pool lock when a session claims its lease, about 20 s. A hook
+# Tries at the pool lock when a session claims its lease, 10 to 20 s. A hook
 # makes the claim while its session starts, so it waits less than `add` does.
 _CLAIM_LOCK_ATTEMPTS = 100
 
@@ -1872,8 +1872,8 @@ def _follow_caller(std, me: dict, here: str, pool: dict, registry: dict, locked:
         token = acquire(std, pool["dir"], attempts = _CLAIM_LOCK_ATTEMPTS if claimed else 1)
         if not token:
             if claimed:
-                warn(std, "another command holds the worktree pool lock, so this session did not take over " +
-                          "the lease of its slot; run this again")
+                _warn(std, "could not take the worktree pool lock, so this session did not take over " +
+                           "the lease of its slot; run this again")
             return registry
     fresh = read_registry(std, pool["dir"])
     moved = False

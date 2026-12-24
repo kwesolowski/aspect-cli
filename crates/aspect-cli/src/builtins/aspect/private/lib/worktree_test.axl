@@ -3800,6 +3800,7 @@ def _test_only_an_adoption_waits_for_the_pool_lock(ctx):
 
     # A resumed session's lease already names the session, by a stopped process.
     resumed = dict(waiting, harness_id = "session-own", pid = 999992)
+    free = "n=0; while [ -e \"$1\" ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done; sleep 1; rmdir \"$0\""
     for label, holder, inside, moves in [
         ("a lease that names its bridge", waiting, True, True),
         ("a resumed session's own", resumed, True, True),
@@ -3808,13 +3809,18 @@ def _test_only_an_adoption_waits_for_the_pool_lock(ctx):
         env = _bridge_pool(ctx, holder)
         lock = env.pool["dir"] + "/.lock"
         ctx.std.fs.create_dir_all(lock)
-        other = ctx.std.process.command("sh").args(["-c", "sleep 1; rmdir \"$0\"", lock]) \
-            .stdout("null").stderr("null").spawn()
+        # `acquire` removes this leftover just before its first try, so the
+        # lock is freed after that try, however slow the machine is.
+        leftover = lock + ".new-gone"
+        ctx.std.fs.create_dir_all(leftover)
+        other = ctx.std.process.command("sh").args(["-c", free, lock, leftover]) \
+            .stdout("null").stderr("null").spawn() if inside else None
         here = env.here if inside else "/elsewhere"
         testonly_follow_caller(ctx.std, me, here, env.pool, read_registry(ctx.std, env.pool["dir"]), False)
-        other.wait()
+        if other:
+            other.wait()
         _eq(label, _lease_on_disk(ctx, env.pool)["pid"], me["pid"] if moves else holder["pid"])
-        _eq(label + ": the lock is free after", ctx.std.fs.exists(lock), False)
+        _eq(label + ": the lock is held after", ctx.std.fs.exists(lock), not inside)
 
 _UNIT_TESTS = [
     _test_only_an_adoption_waits_for_the_pool_lock,
