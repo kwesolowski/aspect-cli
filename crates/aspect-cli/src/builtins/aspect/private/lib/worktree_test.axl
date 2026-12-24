@@ -3777,7 +3777,47 @@ def _test_adoption_leaves_a_slot_leased_again_since_the_scan_alone(ctx):
     _eq("unchanged, it moves", adopted["pid"], me["pid"])
     _eq("with its session", adopted["harness_id"], "session-own")
 
+def _test_only_an_adoption_waits_for_the_pool_lock(ctx):
+    """A session's hook claims its lease once, so the claim waits out a command
+    that holds the pool lock. Any other lease that would move is left for the
+    next call."""
+    gone = 999991
+    waiting = {
+        "kind": "claude-code",
+        "id": "bridge-cse_01",
+        "id_source": "caller",
+        "harness_id": "session-of-bridge",
+        "pid": gone,
+        "host_pid": gone,
+    }
+    me = {
+        "kind": "claude-code",
+        "id": "bridge-cse_01",
+        "id_source": "caller",
+        "harness_id": "session-own",
+        "pid": ctx.std.process.id(),
+    }
+
+    # A resumed session's lease already names the session, by a stopped process.
+    resumed = dict(waiting, harness_id = "session-own", pid = 999992)
+    for label, holder, inside, moves in [
+        ("a lease that names its bridge", waiting, True, True),
+        ("a resumed session's own", resumed, True, True),
+        ("a resumed session's, from outside the slot", resumed, False, False),
+    ]:
+        env = _bridge_pool(ctx, holder)
+        lock = env.pool["dir"] + "/.lock"
+        ctx.std.fs.create_dir_all(lock)
+        other = ctx.std.process.command("sh").args(["-c", "sleep 1; rmdir \"$0\"", lock]) \
+            .stdout("null").stderr("null").spawn()
+        here = env.here if inside else "/elsewhere"
+        testonly_follow_caller(ctx.std, me, here, env.pool, read_registry(ctx.std, env.pool["dir"]), False)
+        other.wait()
+        _eq(label, _lease_on_disk(ctx, env.pool)["pid"], me["pid"] if moves else holder["pid"])
+        _eq(label + ": the lock is free after", ctx.std.fs.exists(lock), False)
+
 _UNIT_TESTS = [
+    _test_only_an_adoption_waits_for_the_pool_lock,
     _test_a_session_adopts_only_the_lease_a_bridge_took_for_it,
     _test_a_restarted_bridge_keeps_a_waiting_lease_adoptable,
     _test_adoption_leaves_a_slot_leased_again_since_the_scan_alone,

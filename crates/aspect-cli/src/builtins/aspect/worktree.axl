@@ -1817,6 +1817,10 @@ def _hosted_lease(std, path: str, here: str, me: dict, holder: dict) -> bool:
 # adopter's session (`_same_session`), and not the bridge's.
 _ADOPTED_KEYS = ["harness_id", "parent_id"]
 
+# Tries at the pool lock when a session claims its lease, about 20 s. A hook
+# makes the claim while its session starts, so it waits less than `add` does.
+_CLAIM_LOCK_ATTEMPTS = 100
+
 def _follow_session(ctx: TaskContext, pool: dict, registry: dict, locked: bool) -> dict:
     """`_follow_caller`, for the session that runs this command."""
     return _follow_caller(ctx.std, _me(ctx), ctx.std.env.current_dir(), pool, registry, locked)
@@ -1839,7 +1843,9 @@ def _follow_caller(std, me: dict, here: str, pool: dict, registry: dict, locked:
     Written under the pool lock: the caller's when `locked`, else one tried
     once and dropped straight after, so a command that only reads never waits
     on, or holds up, an `add`. With the lock busy the leases are left for the
-    next call.
+    next call. A lease the caller claims by `--agent-id` from inside its slot
+    (`_hosted_lease`) is waited for instead, up to `_CLAIM_LOCK_ATTEMPTS`: a
+    `SessionStart` hook claims it once, so there is no next call.
     """
     if not me.get("pid", 0):
         return registry
@@ -1856,9 +1862,19 @@ def _follow_caller(std, me: dict, here: str, pool: dict, registry: dict, locked:
             hosted[slot_id] = True
     if not stale:
         return registry
-    token = "" if locked else acquire(std, pool["dir"], attempts = 1)
-    if not locked and not token:
-        return registry
+    claimed = [
+        s
+        for s in stale
+        if _hosted_lease(std, slot_path(pool, s), here, me, registry["slots"][s]["lease"]["agent"])
+    ]
+    token = ""
+    if not locked:
+        token = acquire(std, pool["dir"], attempts = _CLAIM_LOCK_ATTEMPTS if claimed else 1)
+        if not token:
+            if claimed:
+                warn(std, "another command holds the worktree pool lock, so this session did not take over " +
+                          "the lease of its slot; run this again")
+            return registry
     fresh = read_registry(std, pool["dir"])
     moved = False
     for slot_id in stale:
